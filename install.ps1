@@ -4,8 +4,9 @@
 
 .DESCRIPTION
 	- Copies alps.exe to %LOCALAPPDATA%\Programs\ALPS and adds a Start menu shortcut.
-	  Uses alps.exe next to this script, or target\release\alps.exe (built with
-	  cargo if it is missing).
+	  Picks the 32-bit or 64-bit build to match this PC: alps-x86.exe / alps-x64.exe
+	  next to this script (from package.ps1), or the cargo build in target\
+	  (built if missing).
 	- Installs the fonts in assets\fonts for the current user (no admin needed):
 	  JetBrains Mono for the app, Fellix Medium/ExtraBold for the label templates.
 	- Creates an empty iPOSG login file at %USERPROFILE%\.alps\iposg.json
@@ -32,26 +33,32 @@ function Write-Ok($text) { Write-Host "    $text" -ForegroundColor Green }
 function Write-Note($text) { Write-Host "    $text" -ForegroundColor Yellow }
 
 # --- App ---------------------------------------------------------------------
-Write-Step 'App'
+# b-PAC is a COM component, so the app must match the b-PAC installed: 32-bit
+# Windows (like the till) gets the 32-bit build.
+$is64 = [Environment]::Is64BitOperatingSystem
+$arch = if ($is64) { 'x64' } else { 'x86' }
+$target = if ($is64) { 'x86_64-pc-windows-msvc' } else { 'i686-pc-windows-msvc' }
+Write-Step "App ($(if ($is64) { '64-bit' } else { '32-bit' }) Windows)"
+
 $exe = @(
-	(Join-Path $root 'alps.exe'),
-	(Join-Path $root 'target\release\alps.exe')
+	(Join-Path $root "alps-$arch.exe"),
+	(Join-Path $root "target\$target\release\alps.exe")
 ) | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
 
 if (-not $exe) {
 	if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) {
-		throw 'alps.exe was not found next to install.ps1, and cargo is not installed to build it.'
+		throw "alps-$arch.exe was not found next to install.ps1, and cargo is not installed to build it. Run package.ps1 on a PC with Rust and copy dist\ALPS here."
 	}
-	if ($PSCmdlet.ShouldProcess($root, 'cargo build --release')) {
+	if ($PSCmdlet.ShouldProcess($root, "cargo build --release --target $target")) {
 		Push-Location $root
 		try {
-			& cargo build --release
-			if ($LASTEXITCODE -ne 0) { throw 'cargo build --release failed.' }
+			& cargo build --release --target $target
+			if ($LASTEXITCODE -ne 0) { throw 'cargo build failed.' }
 		} finally {
 			Pop-Location
 		}
 	}
-	$exe = Join-Path $root 'target\release\alps.exe'
+	$exe = Join-Path $root "target\$target\release\alps.exe"
 }
 
 $installedExe = Join-Path $InstallDir 'alps.exe'
@@ -147,11 +154,19 @@ if (Test-Path -LiteralPath $configFile) {
 
 # --- Brother b-PAC -----------------------------------------------------------
 Write-Step 'Brother b-PAC'
-if (Test-Path -LiteralPath 'Registry::HKEY_CLASSES_ROOT\bpac.Document') {
-	Write-Ok 'b-PAC is installed'
+# The CLSID must be registered for the same bitness as the app.
+$clsid = '{B940C105-7F01-46FE-BF41-E040B9BDA83D}'
+$view = if ($is64) { [Microsoft.Win32.RegistryView]::Registry64 } else { [Microsoft.Win32.RegistryView]::Registry32 }
+$classes = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::ClassesRoot, $view)
+$server = $classes.OpenSubKey("CLSID\$clsid\InprocServer32")
+$bits = if ($is64) { '64-bit' } else { '32-bit' }
+if ($server) {
+	Write-Ok "b-PAC ($bits) is installed"
+	$server.Close()
 } else {
-	Write-Note 'b-PAC is not installed, so the label preview and printing will not work.'
-	Write-Note 'Install the Brother b-PAC3 Client Component (64-bit) from Brother''s support site.'
+	Write-Note "b-PAC ($bits) is not installed, so the label preview and printing will not work."
+	Write-Note "Install the Brother b-PAC3 Client Component ($bits) from Brother's support site."
 }
+$classes.Close()
 
 Write-Step 'Done'

@@ -1,3 +1,7 @@
+// Release builds are a Windows GUI app, so no console window opens with them.
+// Debug builds keep the console for logs and panics.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 /// Expands to a keystroke with the platform's primary modifier (`ctrl` / `cmd`).
 #[cfg(target_os = "macos")]
 macro_rules! secondary {

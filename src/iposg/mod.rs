@@ -128,6 +128,13 @@ impl Iposg {
 
 fn new_agent() -> Agent {
 	Agent::config_builder()
+		// Windows' own TLS (SChannel): uses the system certificate store and
+		// builds for 32-bit without extra tools.
+		.tls_config(
+			ureq::tls::TlsConfig::builder()
+				.provider(ureq::tls::TlsProvider::NativeTls)
+				.build(),
+		)
 		.http_status_as_error(false)
 		// Redirects are read, not followed: a redirect to /login means "signed out".
 		.max_redirects(0)

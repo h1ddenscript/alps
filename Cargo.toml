@@ -8,7 +8,7 @@ gpui = "0.3.0"
 gpui_platform = { version = "0.3.0", features = ["font-kit", "wayland", "x11"] }
 unicode-segmentation = "1.14"
 futures-channel = "0.3"
-ureq = { version = "3", features = ["json", "cookies"] }
+ureq = { version = "3", default-features = false, features = ["native-tls", "gzip", "json", "cookies"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 

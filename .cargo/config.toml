@@ -1,0 +1,4 @@
+# Link the C runtime into alps.exe, so PCs without the Visual C++
+# Redistributable (like the 32-bit till) can still run it.
+[target.'cfg(all(windows, target_env = "msvc"))']
+rustflags = ["-C", "target-feature=+crt-static"]
