@@ -15,6 +15,7 @@ macro_rules! secondary {
 mod app_example;
 mod assets;
 mod components;
+mod iposg;
 mod label;
 mod printer;
 mod theme;

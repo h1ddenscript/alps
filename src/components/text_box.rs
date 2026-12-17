@@ -32,6 +32,7 @@ actions!(
 		Paste,
 		Cut,
 		Copy,
+		Submit,
 	]
 );
 
@@ -51,6 +52,7 @@ pub fn bind_keys(cx: &mut App) {
 		KeyBinding::new(secondary!("x"), Cut, Some(CONTEXT)),
 		KeyBinding::new("home", Home, Some(CONTEXT)),
 		KeyBinding::new("end", End, Some(CONTEXT)),
+		KeyBinding::new("enter", Submit, Some(CONTEXT)),
 	]);
 }
 
@@ -58,6 +60,11 @@ pub fn bind_keys(cx: &mut App) {
 pub struct TextChanged;
 
 impl EventEmitter<TextChanged> for TextBox {}
+
+/// Emitted when Enter is pressed in the box.
+pub struct Submitted;
+
+impl EventEmitter<Submitted> for TextBox {}
 
 pub struct TextBox {
 	focus_handle: FocusHandle,
@@ -90,6 +97,24 @@ impl TextBox {
 
 	pub fn text(&self) -> &SharedString {
 		&self.content
+	}
+
+	/// Replaces the text (cursor to the end) and emits [`TextChanged`].
+	pub fn set_text(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
+		let text = text.into();
+		if text == self.content {
+			return;
+		}
+		self.content = text;
+		self.selected_range = self.content.len()..self.content.len();
+		self.selection_reversed = false;
+		self.marked_range = None;
+		cx.emit(TextChanged);
+		cx.notify();
+	}
+
+	fn submit(&mut self, _: &Submit, _window: &mut Window, cx: &mut Context<Self>) {
+		cx.emit(Submitted);
 	}
 
 	#[allow(dead_code)]
@@ -702,6 +727,7 @@ impl Render for TextBox {
 					.on_action(cx.listener(Self::paste))
 					.on_action(cx.listener(Self::cut))
 					.on_action(cx.listener(Self::copy))
+					.on_action(cx.listener(Self::submit))
 					.on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
 					.on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
 					.on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))

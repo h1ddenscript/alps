@@ -11,8 +11,9 @@ use gpui::{
 
 use crate::assets::icon;
 use crate::components::dropdown::DropdownChanged;
-use crate::components::text_box::TextChanged;
+use crate::components::text_box::{Submitted, TextChanged};
 use crate::components::{Button, Dropdown, TextBox};
+use crate::iposg::{Iposg, LookupError, Product};
 use crate::label::{LabelFields, LabelInput, LabelTemplate, Unit, label_fields};
 use crate::printer::{LabelPrinter, PrinterStatus};
 use crate::theme::{
@@ -54,6 +55,15 @@ enum PrintState {
 	Failed(SharedString),
 }
 
+/// Barcode lookup progress, shown to the right of the barcode box.
+enum LookupState {
+	Idle,
+	Fetching,
+	Found,
+	NotFound,
+	Failed(LookupError),
+}
+
 pub struct AppExample {
 	focus_handle: FocusHandle,
 	scale: f32,
@@ -63,6 +73,10 @@ pub struct AppExample {
 	contents: Entity<TextBox>,
 	contents_type: Entity<Dropdown>,
 	label_type: Entity<Dropdown>,
+
+	iposg: Iposg,
+	lookup_state: LookupState,
+	lookup_task: Option<Task<()>>,
 
 	printer: LabelPrinter,
 	printer_status: PrinterStatus,
@@ -94,6 +108,16 @@ impl AppExample {
 		});
 
 		let mut subscriptions = Vec::new();
+		subscriptions.push(cx.subscribe(&barcode, |this, _, _: &Submitted, cx| {
+			this.look_up_barcode(cx)
+		}));
+		subscriptions.push(cx.subscribe(&barcode, |this, _, _: &TextChanged, cx| {
+			// A result no longer applies once the barcode is edited.
+			if !matches!(this.lookup_state, LookupState::Fetching) {
+				this.lookup_state = LookupState::Idle;
+			}
+			cx.notify();
+		}));
 		for text_box in [&barcode, &product_name, &price, &contents] {
 			subscriptions.push(cx.subscribe(text_box, |this, _, _: &TextChanged, cx| {
 				this.schedule_preview(cx)
@@ -118,6 +142,9 @@ impl AppExample {
 			contents,
 			contents_type,
 			label_type,
+			iposg: Iposg::new(),
+			lookup_state: LookupState::Idle,
+			lookup_task: None,
 			printer,
 			printer_status: PrinterStatus::Checking,
 			preview: None,
@@ -130,6 +157,57 @@ impl AppExample {
 		};
 		this.schedule_preview(cx);
 		this
+	}
+
+	/// Fetches the product for the typed barcode from iPOSG and fills in the
+	/// name, price and (when the name has one) contents.
+	fn look_up_barcode(&mut self, cx: &mut Context<Self>) {
+		let barcode: String = self
+			.barcode
+			.read(cx)
+			.text()
+			.chars()
+			.filter(|c| !c.is_whitespace() && *c != '-')
+			.collect();
+		if barcode.is_empty() {
+			return;
+		}
+		self.lookup_state = LookupState::Fetching;
+		cx.notify();
+
+		let iposg = self.iposg.clone();
+		self.lookup_task = Some(cx.spawn(async move |this, cx| {
+			let query = barcode.clone();
+			let result = cx
+				.background_executor()
+				.spawn(async move { iposg.lookup(&query) })
+				.await;
+			let _ = this.update(cx, |this, cx| {
+				this.lookup_state = match result {
+					Ok(Some(product)) => {
+						this.fill_product(product, cx);
+						LookupState::Found
+					}
+					Ok(None) => LookupState::NotFound,
+					Err(error) => LookupState::Failed(error),
+				};
+				cx.notify();
+			});
+		}));
+	}
+
+	fn fill_product(&mut self, product: Product, cx: &mut Context<Self>) {
+		self.product_name.update(cx, |text_box, cx| text_box.set_text(product.name, cx));
+		if let Some(price) = product.price {
+			self.price.update(cx, |text_box, cx| text_box.set_text(price, cx));
+		}
+		if let Some((quantity, unit)) = product.contents {
+			self.contents.update(cx, |text_box, cx| text_box.set_text(quantity, cx));
+			if let Some(index) = Unit::ALL.iter().position(|&u| u == unit) {
+				self.contents_type
+					.update(cx, |dropdown, cx| dropdown.set_selected(index, cx));
+			}
+		}
 	}
 
 	/// The template picked in the label_type dropdown.
@@ -274,6 +352,9 @@ impl AppExample {
 			PrintState::Failed(error) => return (error.clone(), Some(color::status_offline())),
 			PrintState::Idle => {}
 		}
+		if let LookupState::Failed(error) = &self.lookup_state {
+			return (error.to_string().into(), Some(color::status_offline()));
+		}
 		if !self.barcode.read(cx).text().is_empty()
 			&& let Err(reason) = self.label_fields(cx).1
 		{
@@ -333,6 +414,30 @@ fn panel_title(text: &'static str) -> impl IntoElement {
 		.child(text)
 }
 
+/// Short lookup status next to the barcode box.
+fn lookup_indicator(state: &LookupState) -> Option<impl IntoElement> {
+	let (text, text_color) = match state {
+		LookupState::Idle => return None,
+		LookupState::Fetching => ("Fetching…", color::border_hover()),
+		LookupState::Found => ("Success", color::status_online()),
+		LookupState::NotFound => ("No Product Found", color::status_offline()),
+		LookupState::Failed(LookupError::NotSetUp(_)) => ("iPOSG Not Set Up", color::status_offline()),
+		LookupState::Failed(LookupError::SignInFailed(_)) => ("Sign-in Failed", color::status_offline()),
+		LookupState::Failed(LookupError::Failed(_)) => ("Fetch Failed", color::status_offline()),
+	};
+	Some(
+		div()
+			.min_w_0()
+			.overflow_hidden()
+			.whitespace_nowrap()
+			.text_ellipsis()
+			.text_size(u(FOOTER_SIZE))
+			.font_weight(FontWeight::MEDIUM)
+			.text_color(text_color)
+			.child(text),
+	)
+}
+
 /// Small dot showing whether the label printer is connected.
 fn printer_indicator(status: &PrinterStatus) -> impl IntoElement {
 	let dot_color = match status {
@@ -387,7 +492,17 @@ impl Render for AppExample {
 					.flex_col()
 					.gap(u(6.0))
 					.mt(u(6.0))
-					.child(form_row(icon::BARCODE, sized(Some(78.0), self.barcode.clone())))
+					.child(form_row(
+						icon::BARCODE,
+						div()
+							.flex()
+							.flex_1()
+							.min_w_0()
+							.items_center()
+							.gap(u(7.0))
+							.child(sized(Some(78.0), self.barcode.clone()))
+							.children(lookup_indicator(&self.lookup_state)),
+					))
 					.child(form_row(icon::PRODUCT, sized(None, self.product_name.clone())))
 					.child(form_row(icon::PRICE, sized(None, self.price.clone())))
 					.child(form_row(

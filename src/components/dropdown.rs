@@ -117,6 +117,11 @@ impl Dropdown {
 		self.select(index, cx);
 	}
 
+	/// Selects an option (emitting [`DropdownChanged`] if it changes).
+	pub fn set_selected(&mut self, index: usize, cx: &mut Context<Self>) {
+		self.select(index, cx);
+	}
+
 	fn select(&mut self, index: usize, cx: &mut Context<Self>) {
 		if self.disabled || index >= self.options.len() {
 			return;
