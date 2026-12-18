@@ -2,6 +2,8 @@
 
 > Awesome Label Printing Software
 
+![App](assets/app.png)
+
 got claude to make a label printer app cuz the iposg one hard to customize
 
 ## Install
